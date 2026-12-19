@@ -1,0 +1,43 @@
+# My Claude Code defaults – how they work
+
+## Two layers, kept separate
+| Layer | Where | Applies to | Holds |
+|---|---|---|---|
+| Personal defaults | `~/.claude/` (Windows: `%USERPROFILE%\.claude\`) | Every project on this machine | Token habits, writing style, safety, `/my-...` commands, 2 helper subagents, default model |
+| Project | `<project>/CLAUDE.md` and `<project>/.claude/` | That project only | Goal, folders, phases (`/p00`...), project rules |
+
+Both load together; project settings win where they overlap. Personal commands start with `my-` so they never clash with project ones.
+
+## Install once
+`bash setup-my-defaults.sh` — it never overwrites; if a file exists it writes `<file>.new` for you to merge.
+Check in any project: `/agents` (my-explorer, my-verifier) and `/` (my-... commands).
+
+## Commands by kind of work
+| Command | Model | Use for | Writes |
+|---|---|---|---|
+| `/my-scout <area>` | Haiku | First look at any codebase or folder | notes/map.md |
+| `/my-code-analysis <area>` | Sonnet | What code does, rules, data, risks, with citations | notes/analysis_*.md |
+| `/my-arch-diagram <what>` | Sonnet | Context, container, current vs target, sequence diagrams | diagrams/*.mmd |
+| `/my-deck-outline <topic>` | Sonnet | Slide-by-slide outline (build the .pptx only when asked) | deck/outline.md |
+| `/my-writeup <topic>` | Sonnet | Memos, design docs, summaries from existing notes | docs/*.md |
+| `/my-decide <question>` | Opus | Hard trade-offs, recommendation, ADR | docs/adr_*.md |
+| `/my-verify <file>` | Sonnet | Independent check before sharing | *_verification.md |
+| `/my-handoff` | Haiku | Save state before `/clear` | notes/SESSION.md |
+
+Opus only where reasoning is hard (`/my-decide`); Haiku for scouting and handoffs; Sonnet for the rest.
+
+## The working loop (any project)
+1. `/my-scout` -> cheap map.
+2. One focused task per session (`/my-code-analysis`, `/my-arch-diagram`, ...). Outputs go to files.
+3. `/my-verify` before anything is shared.
+4. `/my-handoff`, then `/clear`. Next session: "Read notes/SESSION.md and continue."
+5. Check `/usage` at the end of each session; `/context` if a session feels slow.
+
+## Habits that saved the most tokens
+- `/clear` between tasks (free). Avoid `/compact` on big sessions (it re-reads everything).
+- Point to files and lines; never paste code or documents into chat.
+- Narrow asks ("explain R-014") over broad ones ("explain everything").
+- Read results in files, not by asking Claude to repeat them.
+- Keep CLAUDE.md files short; move long procedures into skills (they load only when used).
+- Turn off MCP servers a project doesn't need (`/mcp`).
+- Big projects: trial one small item, check `/usage`, then scale.
