@@ -20,6 +20,11 @@ Check in any project: `/agents` (my-explorer, my-verifier) and `/` (my-... comma
 | `/my-arch-diagram <what>` | Sonnet | Context, container, current vs target, sequence diagrams | diagrams/*.mmd |
 | `/my-deck-outline <topic>` | Sonnet | Slide-by-slide outline (build the .pptx only when asked) | deck/outline.md |
 | `/my-writeup <topic>` | Sonnet | Memos, design docs, summaries from existing notes | docs/*.md |
+| `/my-research <problem>` | Sonnet | How leading enterprises solved it: cited patterns, what to adopt | research/*.md |
+| `/my-poc <idea>` | Sonnet | Time-boxed proof of concept: plan (you approve) -> code + tests -> results | poc/<name>/ |
+| `/my-exec-story <topic>` | Opus | Executive storyline: answer first, action titles, one exhibit per slide | deck/storyline.md |
+| `/my-exec-deck` | Sonnet | Build the PowerPoint from the storyline | deck/*.pptx |
+| `/my-arch-doc <topic>` | Sonnet | Architecture document for review boards and executives | docs/architecture_*.md |
 | `/my-decide <question>` | Opus | Hard trade-offs, recommendation, ADR | docs/adr_*.md |
 | `/my-verify <file>` | Sonnet | Independent check before sharing | *_verification.md |
 | `/my-handoff` | Haiku | Save state before `/clear` | notes/SESSION.md |
@@ -32,6 +37,24 @@ Opus only where reasoning is hard (`/my-decide`); Haiku for scouting and handoff
 3. `/my-verify` before anything is shared.
 4. `/my-handoff`, then `/clear`. Next session: "Read notes/SESSION.md and continue."
 5. Check `/usage` at the end of each session; `/context` if a session feels slow.
+
+## From idea to executive deck
+1. `/my-research <problem>` -> patterns from leading companies, with sources and "what we could adopt".
+2. `/my-decide <which approach>` -> options on the same criteria, recommendation, ADR.
+3. `/my-poc <idea>` -> approve PLAN.md, then build and measure. RESULTS.md becomes your evidence.
+4. `/my-arch-diagram` and `/my-arch-doc` -> the review-board document.
+5. `/my-exec-story` -> storyline; read the titles alone, they must tell the story. Then `/my-exec-deck`.
+6. `/my-verify deck/storyline.md` before it goes to leadership.
+Each step reads the files the previous one wrote, so every session stays small.
+
+## What "consulting-grade" means here (built into the global CLAUDE.md)
+Answer first (pyramid) · Situation -> Complication -> Resolution · action titles that state the so-what ·
+one message and one exhibit per slide · at most 3 bullets · numbers with units and dates · MECE options on the same criteria ·
+decisions and next steps at the end · sources footnoted · estimates labelled.
+
+## Research etiquette
+Primary sources (engineering blogs, docs, papers, talks) over marketing; dated and linked; paraphrased, not copied.
+Web access is on by default at the personal level; projects that must stay offline (like the mainframe analysis) deny it in their own settings.
 
 ## Habits that saved the most tokens
 - `/clear` between tasks (free). Avoid `/compact` on big sessions (it re-reads everything).
