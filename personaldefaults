@@ -33,6 +33,20 @@ put "$C/CLAUDE.md" <<'EOF'
 - One message per slide or section. Tables for comparisons, diagrams for flows.
 - Diagrams as Mermaid in .mmd or Markdown, with a title that states the point.
 
+## Executive-grade communication (decks, architecture docs, write-ups for leaders)
+- Pyramid: the answer first, then 3 supporting points, then evidence. Storyline as Situation -> Complication -> Resolution.
+- Every slide or section title is an action title: a full sentence stating the "so what" (not a topic label).
+- One message and one exhibit per slide. At most 3 bullets. Numbers over adjectives; state units and dates.
+- MECE groupings (no overlaps, no gaps). Options compared on the same criteria.
+- End with decisions needed and next steps (owner role, date). Details go to an appendix.
+- Every external fact has a source footnote. Label estimates as estimates.
+
+## Research rules (when web access is allowed)
+- Prefer primary sources: company engineering blogs, official docs, papers, conference talks. Treat vendor marketing as a claim, not evidence.
+- Record title, organization, date and URL for every source; flag anything older than 3 years.
+- Paraphrase; quote at most one short phrase per source. Never copy diagrams or long passages.
+- Extract patterns, not products: what problem, what approach, what trade-offs, what results they report.
+
 ## Safety
 - Never put real customer, member or personal data in prompts, files or examples; use placeholders.
 - Never change source code during analysis tasks unless I ask.
@@ -76,6 +90,20 @@ You did not write the work you are checking. For each claim, open the cited sour
 Also list important gaps. Return a table (item | status | finding | citation) and counts by status. Do not edit the work.
 EOF
 
+put "$C/agents/my-researcher.md" <<'EOF'
+---
+name: my-researcher
+description: Web researcher for engineering patterns from leading companies. Finds primary sources, extracts patterns and trade-offs, writes a cited note.
+tools: WebSearch, WebFetch, Read, Write
+model: sonnet
+---
+Research the question you are given. Prefer company engineering blogs, official docs, papers and conference talks.
+Open the pages you use; a search snippet is not a source. Paraphrase; at most one short quoted phrase per source.
+Write research/<topic>.md: for each source (title, organization, date, URL): problem, approach, trade-offs, reported results.
+Then a synthesis table: pattern | who uses it | when it fits | when it does not | sources.
+Return at most 20 lines: the top patterns and the file path.
+EOF
+
 # ------------------------------------------------------------ personal commands (type /my-...)
 skill() {  # skill <name> <model> <description>  (body on stdin)
   local body; body="$(cat)"
@@ -115,6 +143,46 @@ Write: $ARGUMENTS
 Build from notes/, diagrams/ and analysis files; read source only to fill gaps.
 Write docs/<name>.md: first paragraph is the answer or recommendation, then short sections, tables for comparisons, links to diagrams.
 Mark facts vs recommendations. Reply with at most 5 lines.
+EOF
+
+skill my-research sonnet "Learn how leading enterprises solved a problem; cited patterns to adopt" <<'EOF'
+Use the my-researcher subagent on: $ARGUMENTS
+Then add to research/<topic>.md a short section "What we could adopt": 3-5 ideas, each with fit, effort (S/M/L), risk and sources.
+Reply with at most 8 lines.
+EOF
+
+skill my-poc sonnet "Build a small, time-boxed proof of concept that tests one idea" <<'EOF'
+Proof of concept for: $ARGUMENTS
+1. Write poc/<name>/PLAN.md first and stop for my OK: hypothesis, success criteria (measurable), what is out of scope, synthetic data only, time box.
+2. After my OK: build the smallest code that tests the hypothesis, with tests and a one-command run. Ask before installing packages.
+3. Write poc/<name>/RESULTS.md: what was measured, pass/fail against each criterion, limits, what a production version would need.
+Never use real customer data. Reply with at most 8 lines per step.
+EOF
+
+skill my-exec-story opus "Executive storyline (ghost deck) in top-consulting style" <<'EOF'
+Executive storyline for: $ARGUMENTS
+Read existing notes/, research/, diagrams/ and docs/ only; do not re-analyze source.
+Write deck/storyline.md: audience, the decision being asked for, the one-sentence answer, Situation-Complication-Resolution,
+then per slide: action title (full sentence, so-what), the single exhibit (chart, table, diagram) and what it must show,
+at most 3 supporting bullets, source footnotes, 1-line speaker note. 8-12 slides plus appendix.
+Last slides: decisions needed, risks with mitigations, roadmap and next steps.
+Check: does reading only the titles tell the whole story? Fix until it does. Reply with the titles only.
+EOF
+
+skill my-exec-deck sonnet "Build the PowerPoint from deck/storyline.md" <<'EOF'
+Build deck/<name>.pptx from deck/storyline.md using python-pptx (ask before installing it).
+Clean, consistent layout: action title at the top of every slide, one exhibit, at most 3 bullets, source footnote, slide numbers, speaker notes.
+Charts as native PowerPoint charts where possible; diagrams from diagrams/*.mmd rendered to images only if a renderer is already installed, otherwise a simple shape diagram.
+Then list any slide whose text overflows or is below 12 pt and fix it. Reply with the file path and slide count.
+EOF
+
+skill my-arch-doc sonnet "Architecture document for review boards and executives" <<'EOF'
+Architecture document for: $ARGUMENTS
+Build from notes/, research/, diagrams/ and docs/adr_*.md. Write docs/architecture_<name>.md:
+1 Executive summary (answer, decision needed, cost/time/risk in 5 lines) 2 Context and drivers 3 Current state (diagram)
+4 Options considered (same criteria for each) 5 Recommended target architecture (context, container, data flow diagrams)
+6 Non-functional requirements (security, PHI/PII, availability, performance, operability) 7 Risks and mitigations
+8 Roadmap in increments 9 Decisions (link ADRs) 10 Open questions. Sources as footnotes. Reply with at most 5 lines.
 EOF
 
 skill my-decide opus "Hard reasoning: options, trade-offs and a recommendation (ADR)" <<'EOF'
