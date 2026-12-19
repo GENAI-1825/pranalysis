@@ -1,0 +1,385 @@
+#!/usr/bin/env bash
+# Mainframe eligibility extract analysis - project setup for Claude Code
+# Run once inside an EMPTY project folder:  bash setup.sh
+# Creates: CLAUDE.md, .claude/settings.json, 2 subagents, 18 phase skills, app.py, folders.
+set -euo pipefail
+
+mkdir -p src/{jcl,proc,parm,ctl,cobol,copybook,dbd,psb} inputs \
+         analysis/05_programs analysis/catalog/flows \
+         .claude/agents .claude/skills
+
+# ---------------------------------------------------------------- CLAUDE.md
+cat > CLAUDE.md <<'EOF'
+# Mainframe Eligibility Extract - Analysis Project
+
+## Goal
+Reverse-engineer today's mainframe eligibility extract, with evidence:
+1. Every attribute written to each daily outbound file (group, member, address, alternate address/PHI, authorized representative, product if present) and its source.
+2. Every rule that maps, derives, defaults, formats, filters, orders or dedupes those attributes.
+3. The overarching membership rules: which groups and members are included or excluded each day.
+4. The snapshot and delta rules: what is compared with the prior run and what counts as a change.
+5. Flowcharts per job, per program, per outbound file, for snapshot compare, for membership, and end to end.
+Analysis only. Never change source files.
+
+## Folders
+Source (read-only): src/jcl, src/proc, src/parm, src/ctl, src/cobol, src/copybook, src/dbd, src/psb
+Output: analysis/ (Markdown narrative) and analysis/catalog/ (CSV + Mermaid, see Output contract)
+
+## Evidence rules
+- Every finding cites path:line. No citation, no finding.
+- Quote at most 1-2 lines of code per citation; describe the rest in plain English.
+- Cannot confirm it? Mark UNVERIFIED and add it to analysis/catalog/questions.csv. Never guess.
+- Referenced member not provided? Mark MISSING in the inventory and continue.
+- Resolve PROC symbolics, COPY members and level-88 names to literal values.
+- Put the plain-English term next to mainframe terms on first use.
+
+## Context discipline (save tokens)
+- Locate before reading: use Grep/Glob first, then Read only the line ranges you need.
+- Do not re-read source a previous phase already summarized; use the files in analysis/ instead, and read them by section.
+- Never print file contents, code or long tables in chat. Write them to files.
+- Chat replies at the end of a phase: at most 10 lines (what was written, counts, top open items).
+- Large or many files: hand them to a subagent; subagents return at most 15 lines.
+- One phase per session. Never start the next phase unless asked.
+
+## How to write a rule (so a non-mainframe reader understands it)
+Every rule, in every file, has these parts:
+- Statement: one sentence, at most 30 words, business words only: "When <condition>, <action>; otherwise <else>."
+  Put technical names after it in brackets, e.g. (fields: coverage end date [CVG-END-DT]).
+- Example: one made-up case with placeholders, e.g. "MEMBER-0001 coverage ends yesterday -> one termination record."
+- Source: path:line for each part of the logic.
+- Confidence: CONFIRMED, LIKELY or UNVERIFIED. Never use "seems", "probably" or "might" in a statement.
+- COBOL view: program, paragraph and the COBOL names involved, so a mainframe developer can find it in seconds.
+- Python view: one pseudocode line using the Postgres column names, e.g. `if coverage_end_date < run_date: emit("TERM", member)`. Pseudocode, not tested code.
+- Split compound logic into separate rules that share a note. Resolve every code value to its meaning where the code shows it.
+
+## Target-state context (for Phase 16 only)
+Planned hybrid: vendor outbound and inbound file layouts do not change. RBMS mainframe jobs are reused (extract, snapshot, send, recon).
+Migrated groups come from the EBS modern stack (Python/Postgres): EBS adapter + keyed-hash delta, routing table (group -> owner system),
+merge service producing the combined fixed-length file, quality gate, recon splitter returning the RBMS share in the same layout.
+The combined file is sent through the existing RBMS send job.
+
+## Two audiences, one finding
+Every rule and attribute must read correctly for both:
+- Mainframe reviewers (validate): program, paragraph, path:line, COBOL field names, level-88 names with values, IMS segment and call.
+- Modern developers (build): plain statement, a Python-style pseudocode line, and Postgres column names and types.
+Use this type mapping unless the code shows otherwise, and note any exception:
+| COBOL | Postgres | Note |
+| PIC X(n) | varchar(n) | trim trailing spaces on load; keep char(n) only if padding matters |
+| PIC 9(n) | numeric(n) or varchar(n) | varchar if leading zeros matter (IDs, codes) |
+| PIC 9(8) holding a date | date | state the format, e.g. CCYYMMDD; zeros or 99999999 = null or open-ended, as the code shows |
+| PIC S9(p)V9(s) (DISPLAY or COMP-3) | numeric(p+s, s) | V is an implied decimal point, not stored |
+| PIC S9(n) COMP / COMP-5 | smallint / integer / bigint | by digit count |
+| level-88 | check constraint or lookup table | list every value and meaning |
+| OCCURS n | child table or array | say which and why |
+| REDEFINES | separate typed columns per record type | name the record-type field |
+Postgres names: snake_case from the business meaning (cvg_end_dt -> coverage_end_date), with the COBOL name kept in the catalog.
+
+## Data protection
+- Code, layouts and cards only. Never open or create real member data.
+- Never invent realistic names, SSNs, DOBs or addresses; use placeholders like MEMBER-0001.
+- No internet access.
+
+## Reading notes
+- COBOL columns: 1-6 sequence, 7 indicator (* comment, - continuation), 8-72 code.
+- IMS calls: CBLTDLI / EXEC DLI; GU, GN, GNP, GHU, ISRT, REPL, DLET; status GE (not found), GB (end).
+- Watch REDEFINES, OCCURS DEPENDING ON, COMP, COMP-3, GDG generations (0) vs (+1).
+- Sort cards (INCLUDE, OMIT, SUM FIELDS=NONE, JOINKEYS, OUTREC, OUTFIL, HEADER1, TRAILER1) often hold rules.
+
+## Phases (one per session; write files, then stop and summarize what is done and open)
+1. Inventory -> analysis/00_inventory.csv: file, type, member, referenced_by, references, status (PRESENT/MISSING/UNUSED).
+2. Job flow -> analysis/01_job_flow.md: steps in run order, program, expanded PROCs, resolved symbolics, COND/IF, PSB, restart points. Mermaid per job -> catalog/flows/job_<name>.mmd.
+3. Lineage -> analysis/02_lineage.csv: job, step, ddname, dataset, disposition, IN/OUT, layout. Mark outbound files, snapshot/prior-run datasets, IMS databases. Also fill catalog/data_stores.csv.
+4. Cards -> analysis/03_cards.md: every parm and control card in plain English; add implied rules to catalog/rules.csv.
+5. Data model -> analysis/04_data_model.md (DBD segment trees as Mermaid, PSB segments and access per program) and analysis/04_field_dictionary.csv (copybook, record, level, field, start, length, pic, usage, redefines, occurs, 88_values, sensitive). Show offset arithmetic after REDEFINES/OCCURS. Flag PHI and identifier fields SENSITIVE.
+6. Programs -> analysis/05_programs/<PROGRAM>.md, one cobol-program-analyst subagent per program: purpose, inputs/outputs, PERFORM call tree, IMS calls (function, segment, SSA), records written, draft rules, draft field lineage, UNVERIFIED list, and a Mermaid logic flowchart (decisions labelled with rule IDs, each WRITE as an end box) -> catalog/flows/program_<name>.mmd.
+7. Rule catalog -> catalog/rules.csv: merge, dedupe, stable IDs R-001..., one rule per row. List any output-affecting IF/EVALUATE branch not yet a rule.
+8. Attribute catalogs -> catalog/attributes.csv, one outbound file per run: every byte of every record type incl. header, trailer, filler; trace each field through MOVE/COMPUTE/STRING to its origin.
+9. Membership rules -> analysis/08_membership_rules.md: numbered plain-English rules for group and member inclusion/exclusion, date windows, terminations, retro and future coverage, dependents, how address/alt address/auth rep records are selected and keyed, ordering, edge cases (missing IDs, duplicates, multiple coverage lines in a day). Add one overall decision table (condition | file | included Y/N | rule IDs) and catalog/flows/membership_overall.mmd.
+10. Snapshot and delta -> analysis/08b_snapshot_delta.md and catalog/snapshots.csv: every snapshot/prior-run store and layout; how current and prior are matched (keys, sorts, match-merge or JOINKEYS); fields compared and ignored; what produces ADD/CHANGE/TERM/no record; when the snapshot is rolled forward and what happens on failure or rerun. Decision table plus catalog/flows/snapshot_<name>.mmd.
+11. Per-file flows -> catalog/flows/file_<name>.mmd, one per outbound file, from source segments and snapshot through filters, compare and formatting to the written record, rule IDs on each step.
+12. High-level flow -> analysis/09_high_level_flow.md and catalog/flows/end_to_end.mmd plus a one-page narrative for non-mainframe developers.
+13. Verify -> evidence-verifier subagent re-checks rules.csv, attributes.csv, 08_membership_rules.md and 08b_snapshot_delta.md (VERIFIED/WRONG/UNSUPPORTED) into analysis/verification.md; update status columns; every open item goes to catalog/questions.csv.
+14. Catalog rebuild -> make every file in analysis/catalog/ match the Output contract exactly; report rows missing citations or statements. Also write analysis/12_rules_explained.md: all rules grouped by domain then category, each as Statement, Example, Source, Confidence, for readers new to the system.
+    Also write analysis/catalog/glossary.csv for every mainframe term used, and analysis/13_sme_review_pack.md for the mainframe team: rules grouped by program and paragraph, each with path:line, the plain statement, and a blank "Agree / Change / Question" line.
+15. Build handoff -> catalog/build_backlog.csv and analysis/11_build_requirements.md: requirements for the target build (EBS adapter and hash delta, routing table, merge service, quality gate, recon splitter), each with rule_ids and an acceptance test. Also write analysis/14_target_schema.sql: draft Postgres DDL for staging tables of each copybook record and the snapshot table, using the type mapping, with a comment per column giving the COBOL name and PIC. Anything resting on UNVERIFIED rules is marked blocked.
+16. Architecture view (reads analysis/ and catalog/ only, not src/) -> analysis/15_architecture.md with:
+    current-state context and container views (systems, jobs, programs, data stores, files, vendor) as catalog/flows/arch_current.mmd;
+    target-state view per the Target-state context as catalog/flows/arch_target.mmd;
+    catalog/components.csv mapping every current component to its target disposition;
+    catalog/interfaces.csv for every inbound and outbound file;
+    a risk register per program (size, IMS calls, rule count, UNVERIFIED count, sensitive fields) computed from the catalogs;
+    operational facts from the JCL only (run order, restart points, COND logic, GDG generations) with citations;
+    and open architecture decisions as short ADR stubs (context, options, recommendation, consequences).
+
+## Incorporating new information (Phase 17, run any time)
+New information goes in inputs/ as short Markdown notes, one per topic, named <yyyy-mm-dd>_<topic>.md
+(SME answers by question ID, decisions, corrections, vendor spec notes). New or changed source members go in src/ as usual.
+When updating:
+- Read only the new note(s) and the catalog rows they touch (find them with Grep by rule ID, q_id, field or program name). Do not re-read all of src/.
+- Source code is the record of what the system does. An SME note is the record of what it should mean or why.
+  - Note agrees with the code -> set status SME_CONFIRMED and add the note path to sme_comment.
+  - Note adds meaning the code cannot show (business intent, code-value meaning) -> add it, citing the note.
+  - Note contradicts the code -> change nothing in the rule; add a CONFLICT question to questions.csv citing both.
+- New or changed source member -> re-run only the affected phase steps for that member (e.g. one program in Phase 6), then refresh rows that depend on it.
+- Mark every touched row's status back to DRAFT if its meaning changed, so Phase 13 re-verifies it.
+- List downstream files that may now be stale (membership rules, snapshot rules, flows, build backlog, architecture) and refresh only the affected parts.
+- Append one row per change to catalog/changelog.csv. Never delete history.
+
+## Output contract (analysis/catalog/, UTF-8 CSV with header row, exact column names)
+- rules.csv: rule_id, domain, category, type, statement, example, cobol_program, cobol_paragraph, cobol_fields, python_logic, source_file, line_start, line_end, condition, action, fields_used, output_fields, confidence, status, sme_comment, notes
+  - domain: GROUP, MEMBER, ADDRESS, ALT_ADDRESS_PHI, AUTH_REP, PRODUCT, CONTROL, RUN
+  - category: EXTRACTION, SNAPSHOT, DELTA, FORMAT, SEQUENCE, CONTROL
+  - type: filter, derive, default, format, sequence, delta, dedupe, error
+  - confidence: CONFIRMED, LIKELY, UNVERIFIED | status: DRAFT, VERIFIED, SME_CONFIRMED
+- attributes.csv: output_file, record_type, field, start, length, pic, usage, postgres_column, postgres_type, source_type, source, transformation, default_when_blank, sensitive, rule_ids, source_file, line
+- glossary.csv: mainframe_term, plain_meaning, modern_equivalent
+- components.csv: component, type (JOB/PROGRAM/UTILITY/DATASET/IMS_DB/FILE/SERVICE), platform (MAINFRAME/EBS/VENDOR), current_role, disposition (REUSE/CHANGE/NEW/RETIRE), target_role, rule_ids, risk (LOW/MED/HIGH), notes
+- changelog.csv: change_id, date, input_file, item_type (RULE/ATTRIBUTE/SNAPSHOT/COMPONENT/QUESTION/FLOW), item_id, change (ADDED/UPDATED/CONFIRMED/CONFLICT/CLOSED), before, after, reason
+- interfaces.csv: interface, direction (IN/OUT/INTERNAL), format, layout, frequency, producer, consumer, sensitive, changes_in_target (Y/N), notes
+- snapshots.csv: snapshot_name, store_type, location, key_fields, compared_fields, ignored_fields, roll_forward, rule_ids
+- data_stores.csv: name, store_type, layout, read_by, written_by, notes
+- questions.csv: q_id, domain, question, source_file, line, status, answer
+- build_backlog.csv: req_id, component, requirement, rule_ids, acceptance_test, priority
+- flows/*.mmd: job_, program_, file_, snapshot_ prefixes, plus membership_overall.mmd and end_to_end.mmd
+Multiple IDs in one cell are separated by ";". Never put real member data in any file.
+
+## Compact instructions
+When compacting, keep: current phase, files written, open questions, rule ID ranges used.
+EOF
+
+# ---------------------------------------------------------------- settings
+cat > .claude/settings.json <<'EOF'
+{
+  "model": "sonnet",
+  "permissions": {
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Edit(src/**)",
+      "Write(src/**)",
+      "Bash(curl:*)",
+      "Bash(wget:*)"
+    ]
+  }
+}
+EOF
+
+# ---------------------------------------------------------------- subagents
+cat > .claude/agents/cobol-program-analyst.md <<'EOF'
+---
+name: cobol-program-analyst
+description: Analyzes ONE COBOL program with its copybooks, PSB/DBDs and the JCL step that runs it, for Phase 6. One program per call.
+tools: Read, Grep, Glob, Write
+model: sonnet
+---
+You analyze a single COBOL batch program for an eligibility extract. Never modify source.
+Read the program (src/cobol), every copybook it COPYs, its PSB and the DBDs it names, and the JCL/PROC step and cards that run it.
+Write analysis/05_programs/<PROGRAM>.md with: purpose; inputs/outputs (ddnames, layouts, PCBs, PROCOPT, cards);
+PERFORM call tree; IMS calls table (paragraph, function, PCB, segment, SSA, purpose, status codes);
+records written (paragraph, file, layout, when); draft rules in the rules.csv columns; draft field lineage
+(each output field's MOVE chain to its origin); UNVERIFIED items.
+Write each draft rule with Statement, Example, Source and Confidence as defined in CLAUDE.md.
+Use Grep to locate before reading; read only needed line ranges; never paste code back.
+Also write analysis/catalog/flows/program_<PROGRAM>.mmd: a Mermaid flowchart with each output-affecting
+decision as a diamond in plain English with its draft rule ID, and each WRITE as an end box.
+Cite path:line for every statement; resolve level-88 names to literal values; never guess intent.
+Return a short summary: counts of rules, attributes, UNVERIFIED items, missing members.
+EOF
+
+cat > .claude/agents/evidence-verifier.md <<'EOF'
+---
+name: evidence-verifier
+description: Skeptical reviewer that re-checks analysis outputs against cited source lines. Use in Phase 13.
+tools: Read, Grep, Glob, Write
+model: sonnet
+---
+You did not write the analysis you are checking.
+For each row or statement in the files you are given: open the cited path:line and check the code supports it,
+including literal values of level-88 names and exact comparison operators.
+Mark each VERIFIED, WRONG (state what the code does) or UNSUPPORTED (citation missing or not shown).
+Look for gaps: output-affecting IF/EVALUATE branches near cited lines not in the catalog; output fields with no lineage.
+Write results to analysis/verification.md (item id | status | finding | citation). Do not edit the catalogs.
+Return counts by status and the top issues.
+EOF
+
+# ---------------------------------------------------------------- phase skills
+mk() {  # name model description body
+  mkdir -p ".claude/skills/$1"
+  printf -- '---\nname: %s\ndescription: "%s"\nmodel: %s\ndisable-model-invocation: true\n---\n%s\n' \
+    "$1" "$3" "$2" "$4" > ".claude/skills/$1/SKILL.md"
+}
+RULES='Follow the context discipline, rule-writing, evidence and data protection rules and the output contract in CLAUDE.md. Write the files, then stop with a summary of at most 10 lines.'
+mk p00-plan       sonnet "Phase 0 - orient and plan"            "Read CLAUDE.md and list files under src/ by folder with counts. Do not analyze yet. Propose a plan for phases 1-16 for these files: which jobs are the daily eligibility extract, which programs are in scope, what looks missing. Ask me about anything unclear."
+mk p01-inventory  haiku  "Phase 1 - inventory"                  "Run Phase 1 from CLAUDE.md. $RULES"
+mk p02-jobflow    sonnet "Phase 2 - job flow"                   "Run Phase 2 from CLAUDE.md. $RULES"
+mk p03-lineage    sonnet "Phase 3 - dataset lineage"            "Run Phase 3 from CLAUDE.md. $RULES"
+mk p04-cards      sonnet "Phase 4 - parameter and control cards" "Run Phase 4 from CLAUDE.md. $RULES"
+mk p05-datamodel  sonnet "Phase 5 - IMS and copybook data model" "Run Phase 5 from CLAUDE.md. $RULES"
+mk p06-programs   sonnet "Phase 6 - program analysis"           "Run Phase 6 from CLAUDE.md for: \$ARGUMENTS (if empty, all in-scope programs from analysis/01_job_flow.md). Use one cobol-program-analyst subagent per program, independent programs in parallel. End with a table: program, purpose, records written, rules found, UNVERIFIED count. $RULES"
+mk p07-rules      sonnet "Phase 7 - rule catalog"               "Run Phase 7 from CLAUDE.md. $RULES"
+mk p08-attributes sonnet "Phase 8 - attribute catalog for one outbound file" "Run Phase 8 from CLAUDE.md for the outbound file: \$ARGUMENTS. Report any byte ranges not accounted for. $RULES"
+mk p09-membership opus   "Phase 9 - overarching membership rules" "Run Phase 9 from CLAUDE.md. Anything inferred but not proven goes under UNVERIFIED. $RULES"
+mk p10-snapshot   opus   "Phase 10 - snapshot and delta logic"  "Run Phase 10 from CLAUDE.md. $RULES"
+mk p11-fileflows  sonnet "Phase 11 - per-file flowcharts"       "Run Phase 11 from CLAUDE.md. $RULES"
+mk p12-flow       sonnet "Phase 12 - end-to-end flow"           "Run Phase 12 from CLAUDE.md. $RULES"
+mk p13-verify     sonnet "Phase 13 - independent verification"  "Run Phase 13 from CLAUDE.md using the evidence-verifier subagent. $RULES"
+mk p14-catalog    sonnet "Phase 14 - rebuild catalog for the UI" "Run Phase 14 from CLAUDE.md. $RULES"
+mk p15-build      opus   "Phase 15 - build handoff"             "Run Phase 15 from CLAUDE.md. $RULES"
+mk p17-update     sonnet "Phase 17 - apply new information from the team" "Apply the new information in: \$ARGUMENTS (if empty, every file in inputs/ not yet listed in catalog/changelog.csv). Follow the Incorporating new information rules in CLAUDE.md. End with: rows changed, conflicts raised, and which downstream phases to re-run. $RULES"
+mk p16-architecture opus "Phase 16 - architecture view"        "Run Phase 16 from CLAUDE.md. Read only analysis/ and analysis/catalog/, not src/. $RULES"
+
+# ---------------------------------------------------------------- Streamlit explorer
+cat > app.py <<'EOF'
+import glob, html, os
+import pandas as pd
+import streamlit as st
+import streamlit.components.v1 as stc
+
+BASE = os.environ.get("ANALYSIS_DIR", "analysis/catalog")
+st.set_page_config(page_title="Eligibility Extract - Rules Explorer", layout="wide")
+st.title("Eligibility extract - rules explorer")
+st.caption("Internal - Confidential. Analysis of source code only; no member data.")
+
+@st.cache_data
+def load(name):
+    path = os.path.join(BASE, name)
+    return pd.read_csv(path, dtype=str).fillna("") if os.path.exists(path) else pd.DataFrame()
+
+def col(df, name):
+    return df[name] if name in df.columns else pd.Series(dtype=str)
+
+def show(df):
+    try:
+        st.dataframe(df, width="stretch", hide_index=True)
+    except TypeError:
+        st.dataframe(df, use_container_width=True, hide_index=True)
+
+def filtered(df, cols, key):
+    if df.empty:
+        st.info("Not produced yet.")
+        return df
+    cols = [c for c in cols if c in df.columns]
+    boxes = st.columns(len(cols) + 1)
+    for i, c in enumerate(cols):
+        pick = boxes[i].multiselect(c, sorted(df[c].unique()), key=f"{key}-{c}")
+        if pick:
+            df = df[df[c].isin(pick)]
+    text = boxes[-1].text_input("Search", key=f"{key}-q")
+    if text:
+        df = df[df.apply(lambda r: r.str.contains(text, case=False, regex=False).any(), axis=1)]
+    st.caption(f"{len(df)} rows")
+    show(df)
+    return df
+
+def mermaid(code, height=650):
+    stc.html(
+        f'<pre class="mermaid">{html.escape(code)}</pre>'
+        '<script type="module">import mermaid from '
+        '"https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";'
+        'mermaid.initialize({startOnLoad:true});</script>',
+        height=height, scrolling=True)
+
+rules, attrs = load("rules.csv"), load("attributes.csv")
+snaps, stores = load("snapshots.csv"), load("data_stores.csv")
+questions, backlog = load("questions.csv"), load("build_backlog.csv")
+
+glossary = load("glossary.csv")
+components, interfaces = load("components.csv"), load("interfaces.csv")
+changelog = load("changelog.csv")
+tabs = st.tabs(["Overview", "Rules", "Attributes", "Snapshot & delta",
+                "Data stores", "Flows", "Open questions", "Build backlog", "Glossary", "Architecture", "Change log"])
+
+with tabs[0]:
+    m = st.columns(5)
+    m[0].metric("Rules", len(rules))
+    m[1].metric("Rules verified", int(col(rules, "status").isin(["VERIFIED", "SME_CONFIRMED"]).sum()))
+    m[2].metric("Attributes", len(attrs))
+    m[3].metric("Sensitive fields", int((col(attrs, "sensitive") == "Y").sum()))
+    m[4].metric("Open questions", int((col(questions, "status") == "OPEN").sum()))
+    if {"domain", "category"} <= set(rules.columns):
+        st.subheader("Rules by domain and category")
+        show(pd.crosstab(rules["domain"], rules["category"]))
+    overall = os.path.join(BASE, "flows", "end_to_end.mmd")
+    if os.path.exists(overall):
+        st.subheader("End-to-end flow")
+        mermaid(open(overall).read())
+
+VIEWS = {
+    "Business": ["rule_id", "domain", "statement", "example", "confidence", "status"],
+    "Mainframe review": ["rule_id", "statement", "cobol_program", "cobol_paragraph", "cobol_fields",
+                         "source_file", "line_start", "line_end", "confidence", "sme_comment"],
+    "Python / Postgres build": ["rule_id", "statement", "python_logic", "fields_used", "output_fields",
+                                "category", "type", "status"],
+    "All columns": None,
+}
+ATTR_VIEWS = {
+    "Mainframe review": ["output_file", "record_type", "field", "start", "length", "pic", "usage",
+                         "source", "transformation", "source_file", "line"],
+    "Python / Postgres build": ["output_file", "record_type", "field", "postgres_column", "postgres_type",
+                                "source_type", "source", "transformation", "default_when_blank", "sensitive", "rule_ids"],
+    "All columns": None,
+}
+
+def view(df, cols, always=()):
+    if df.empty or cols is None:
+        return df
+    keep = [c for c in list(cols) + [a for a in always if a not in cols] if c in df.columns]
+    return df[keep] if keep else df
+
+with tabs[1]:
+    v = st.radio("View for", list(VIEWS), horizontal=True, key="rules-view")
+    filtered(view(rules, VIEWS[v], always=("domain", "category")),
+             ["domain", "category", "type", "confidence", "status"], "rules")
+with tabs[2]:
+    v2 = st.radio("View for", list(ATTR_VIEWS), horizontal=True, key="attrs-view")
+    filtered(view(attrs, ATTR_VIEWS[v2]), ["output_file", "record_type", "source_type", "sensitive"], "attrs")
+with tabs[3]:
+    st.subheader("Snapshots")
+    filtered(snaps, ["store_type"], "snaps")
+    st.subheader("Snapshot and delta rules")
+    if "category" in rules.columns:
+        filtered(rules[rules["category"].isin(["SNAPSHOT", "DELTA"])], ["domain", "confidence"], "delta")
+with tabs[4]:
+    filtered(stores, ["store_type"], "stores")
+with tabs[5]:
+    files = sorted(glob.glob(os.path.join(BASE, "flows", "*.mmd")))
+    if not files:
+        st.info("No flowcharts yet.")
+    else:
+        pick = st.selectbox("Flowchart", files, format_func=os.path.basename)
+        code = open(pick).read()
+        mermaid(code)
+        with st.expander("Mermaid source"):
+            st.code(code, language="text")
+with tabs[6]:
+    filtered(questions, ["domain", "status"], "questions")
+with tabs[7]:
+    filtered(backlog, ["component", "priority"], "backlog")
+with tabs[8]:
+    filtered(glossary, [], "glossary")
+with tabs[9]:
+    if not components.empty and "disposition" in components.columns:
+        d = components["disposition"].value_counts()
+        mc = st.columns(4)
+        for i, k in enumerate(["REUSE", "CHANGE", "NEW", "RETIRE"]):
+            mc[i].metric(k.title(), int(d.get(k, 0)))
+    left, right = st.columns(2)
+    for box, name, label in [(left, "arch_current.mmd", "Current state"), (right, "arch_target.mmd", "Target state")]:
+        path = os.path.join(BASE, "flows", name)
+        with box:
+            st.subheader(label)
+            if os.path.exists(path):
+                mermaid(open(path).read(), height=520)
+            else:
+                st.info("Not produced yet.")
+    st.subheader("Components")
+    filtered(components, ["platform", "type", "disposition", "risk"], "components")
+    st.subheader("Interfaces")
+    filtered(interfaces, ["direction", "changes_in_target", "sensitive"], "interfaces")
+with tabs[10]:
+    if not changelog.empty and "date" in changelog.columns:
+        changelog = changelog.sort_values("date", ascending=False)
+    filtered(changelog, ["item_type", "change", "input_file"], "changelog")
+EOF
+
+echo "Setup complete. Next: copy mainframe members as text into src/<type>/, then run: claude"
