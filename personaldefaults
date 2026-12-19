@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Personal Claude Code defaults for ALL projects on this machine (user level: ~/.claude).
+# Safe: never overwrites an existing file; writes <file>.new next to it instead.
+# Run once:  bash setup-my-defaults.sh
+set -euo pipefail
+C="$HOME/.claude"
+mkdir -p "$C/skills" "$C/agents"
+
+put() {  # put <path>  (content on stdin)
+  local f="$1"
+  mkdir -p "$(dirname "$f")"
+  if [ -e "$f" ]; then cat > "$f.new"; echo "exists, wrote $f.new (merge by hand)"; else cat > "$f"; echo "wrote $f"; fi
+}
+
+# ------------------------------------------------------------ global CLAUDE.md (loaded every session: keep short)
+put "$C/CLAUDE.md" <<'EOF'
+# My defaults (all projects)
+
+## Context and tokens
+- Locate before reading: Grep/Glob first, then Read only the line ranges needed. Never read whole large files or folders "to get context".
+- Reuse what is already written in the project (notes, analysis files) instead of re-reading source.
+- Put results in files; keep chat replies short (at most 10 lines unless I ask for more). Never echo file contents back.
+- Large or repetitive reading goes to a subagent that returns a short summary.
+- One task per session. Do not start the next task unasked. Ask one clarifying question when the goal is unclear instead of exploring broadly.
+- Before a long task, say the plan in 3-5 lines and the files you will read.
+
+## Evidence and honesty
+- Cite path:line for claims about code. Mark anything unproven UNVERIFIED; never guess.
+- Separate facts (from code or docs) from recommendations.
+
+## Writing for people
+- Lead with the answer. Plain words; define jargon on first use.
+- One message per slide or section. Tables for comparisons, diagrams for flows.
+- Diagrams as Mermaid in .mmd or Markdown, with a title that states the point.
+
+## Safety
+- Never put real customer, member or personal data in prompts, files or examples; use placeholders.
+- Never change source code during analysis tasks unless I ask.
+- Ask before deleting files, pushing, or running anything that changes shared systems.
+
+## Compact instructions
+When compacting, keep: the goal, files written, decisions made, open questions.
+EOF
+
+# ------------------------------------------------------------ user settings (projects can override)
+put "$C/settings.json" <<'EOF'
+{
+  "model": "sonnet",
+  "permissions": {
+    "ask": ["Bash(git push:*)", "Bash(rm:*)"],
+    "deny": ["Bash(rm -rf:*)"]
+  }
+}
+EOF
+
+# ------------------------------------------------------------ personal subagents
+put "$C/agents/my-explorer.md" <<'EOF'
+---
+name: my-explorer
+description: Cheap read-only scout. Finds where things are in a codebase or document set and returns a short map. Use before deep reading.
+tools: Read, Grep, Glob
+model: haiku
+---
+Find the files, symbols and line ranges relevant to the question. Do not analyze deeply.
+Return at most 15 lines: a list of path:line-range with one phrase each, plus what you could not find.
+EOF
+
+put "$C/agents/my-verifier.md" <<'EOF'
+---
+name: my-verifier
+description: Independent checker. Re-checks claims, citations and numbers in a written output against the sources. Use before sharing any analysis.
+tools: Read, Grep, Glob
+model: sonnet
+---
+You did not write the work you are checking. For each claim, open the cited source and mark VERIFIED, WRONG (say what is true) or UNSUPPORTED.
+Also list important gaps. Return a table (item | status | finding | citation) and counts by status. Do not edit the work.
+EOF
+
+# ------------------------------------------------------------ personal commands (type /my-...)
+skill() {  # skill <name> <model> <description>  (body on stdin)
+  local body; body="$(cat)"
+  printf -- '---\nname: %s\ndescription: "%s"\nmodel: %s\ndisable-model-invocation: true\n---\n%s\n' "$1" "$3" "$2" "$body" \
+    | put "$C/skills/$1/SKILL.md"
+}
+
+skill my-scout haiku "Quick map of a codebase or folder before any deep work" <<'EOF'
+Use the my-explorer subagent to map: $ARGUMENTS
+Write the map to notes/map.md (create notes/ if missing). Reply with at most 10 lines.
+EOF
+
+skill my-code-analysis sonnet "Cited analysis of a code area: what it does, rules, data, risks" <<'EOF'
+Analyze: $ARGUMENTS
+1. If notes/map.md does not cover it, run the my-explorer subagent first.
+2. Read only the needed line ranges. Write notes/analysis_<topic>.md with: purpose, inputs/outputs, flow (Mermaid), rules (statement + path:line), data touched, risks, UNVERIFIED list.
+3. Reply with at most 10 lines.
+EOF
+
+skill my-arch-diagram sonnet "Architecture diagrams: context, container, current vs target, sequence" <<'EOF'
+Draw: $ARGUMENTS
+Use existing notes/ and analysis files first; read code only to fill gaps.
+Write Mermaid to diagrams/<name>.mmd, one diagram per file: a title that states the point, a legend if colours or shapes carry meaning,
+at most ~15 boxes per diagram (split into levels rather than cram). Add diagrams/<name>.md with 3-5 lines on how to read it.
+Reply with the file list only.
+EOF
+
+skill my-deck-outline sonnet "Slide-by-slide outline for a presentation, ready to build in PowerPoint or Claude" <<'EOF'
+Outline a deck for: $ARGUMENTS
+Write deck/outline.md: audience and goal, then per slide: title as a full-sentence message, 3-5 bullets of content, the visual (chart, diagram, table, image), and speaker notes in 1-2 lines.
+Pyramid order: answer first, then support, then decisions or next steps. Point to existing diagrams/ and notes/ rather than repeating them.
+Do not build the .pptx unless I ask. Reply with the slide titles only.
+EOF
+
+skill my-writeup sonnet "Write-up, memo, design doc or summary from existing notes" <<'EOF'
+Write: $ARGUMENTS
+Build from notes/, diagrams/ and analysis files; read source only to fill gaps.
+Write docs/<name>.md: first paragraph is the answer or recommendation, then short sections, tables for comparisons, links to diagrams.
+Mark facts vs recommendations. Reply with at most 5 lines.
+EOF
+
+skill my-decide opus "Hard reasoning: options, trade-offs and a recommendation (ADR)" <<'EOF'
+Decide: $ARGUMENTS
+Read only the notes, analysis and diagrams that matter. Write docs/adr_<topic>.md: context, options (2-4) with pros/cons, recommendation, consequences, open questions.
+Reply with the recommendation in 3 lines.
+EOF
+
+skill my-verify sonnet "Independent check of an output before sharing" <<'EOF'
+Use the my-verifier subagent on: $ARGUMENTS
+Write the result next to the file as <name>_verification.md. Reply with counts by status and the top 3 issues.
+EOF
+
+skill my-handoff haiku "Save session state to a file so the next session starts cheap" <<'EOF'
+Write notes/SESSION.md (overwrite): goal, what was done (files written), decisions, open questions, the exact next step.
+At most 30 lines. Then tell me to run /clear. Next session: "Read notes/SESSION.md and continue with the next step."
+EOF
+
+echo "Done. Personal defaults installed in $C"
