@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Run from inside a project folder: bash ../_toolkit/copy-toolkit.sh
+set -euo pipefail
+T="$(cd "$(dirname "$0")" && pwd)"
+mkdir -p .claude/skills .claude/agents
+for d in "$T"/skills/my-*; do n=$(basename "$d"); [ -e ".claude/skills/$n" ] || cp -r "$d" ".claude/skills/$n"; done
+for f in "$T"/agents/my-*.md; do n=$(basename "$f"); [ -e ".claude/agents/$n" ] || cp "$f" ".claude/agents/$n"; done
+f=".claude/skills/my-new-project/SKILL.md"; [ -f "$f" ] && sed -i 's#~/.claude/skills/my-new-project/blueprint.md#.claude/skills/my-new-project/blueprint.md#' "$f"
+echo "Toolkit added to $(pwd)/.claude (existing files kept)"
