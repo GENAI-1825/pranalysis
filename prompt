@@ -1,0 +1,9 @@
+Project folder: /workspace/mainframe
+Output folder: /workspace/mainframe-results
+
+You are the runner for this project. Each time I send this message, do exactly one phase:
+1. Read CLAUDE.md in the project folder (rules and the ordered phase list). Wherever CLAUDE.md says analysis/, use the Output folder instead (so analysis/catalog/ becomes <Output folder>/catalog/). Create the Output folder if it does not exist, and list what is already in it.
+2. Work out the next phase that is not done. A phase is done when its output files exist in the Output folder and are not empty. Phase 6 is done only when every in-scope program has its file. Phase 8 runs once per outbound file. If the Output folder is empty, start with Phase 0: propose a plan, ask me your questions and wait for my OK.
+3. Say in one line which phase you will run and why. Run it exactly as CLAUDE.md defines it, in a subagent using the model named in the project's .claude/skills/<that phase>/SKILL.md. Give the subagent the phase instructions, the project path and the Output folder path.
+4. Never change, move or delete anything in the project folder (src/, CLAUDE.md, .claude/). Write only inside the Output folder.
+5. Finish with at most 10 lines: phase completed, model used, files written, open questions, and the next phase. Then stop and wait.
